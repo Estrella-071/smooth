@@ -85,7 +85,9 @@ fn small(ui: &mut Ui, r: Rect, glyph: char, label: &str, on: Option<bool>, act: 
     let lit = on == Some(true);
     ui.p.fill(r, 15.0, if lit { c.accent } else { c.card });
     ui.p.icon(glyph, rect(r.x, r.y + 9.0, r.w, 24.0), 17.0, if lit { c.on_accent } else { c.text });
-    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, r.w - 6.0, 16.0), 10.8, 400, if lit { c.on_accent } else { c.dim });
+    let width = r.w - 6.0;
+    let size = 10.8 * (width / ui.p.measure(label, 10.8, 400)).clamp(0.84, 1.0);
+    ui.center(label, rect(r.x + 3.0, r.bottom() - 25.0, width, 16.0), size, 400, if lit { c.on_accent } else { c.dim });
     let s = ui.spot(r, label, 15.0, act);
     if let Some(v) = on {
         s.role = Role::Toggle(v);
@@ -127,7 +129,7 @@ fn main(ui: &mut Ui, mut a: Rect) {
         Some(d) => &d.name,
         None => tr("On"),
     };
-    wide(ui, row[1], g::BLUETOOTH, "Bluetooth", sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
+    wide(ui, row[1], g::BLUETOOTH, tr("Bluetooth"), sub, bt, Act::Bluetooth(!bt), n.bluetooth.map(|_| Act::Open(What::Quick(Quick::Bluetooth))));
     a.cut_top(8.0);
     let row = a.cut_top(62.0).columns(2, 8.0);
     let out = st.sound.devices.iter().find(|d| d.id == st.sound.device);
@@ -231,7 +233,7 @@ fn wifi(ui: &mut Ui, mut a: Rect) {
 fn bluetooth(ui: &mut Ui, mut a: Rect) {
     let st = ui.st;
     let on = st.net.bluetooth.unwrap_or(false);
-    head(ui, &mut a, "Bluetooth", st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
+    head(ui, &mut a, tr("Bluetooth"), st.net.bluetooth.map(|on| (on, Act::Bluetooth(!on))));
     let foot = a.cut_bottom(36.0);
     ui.button(foot, Some(g::ADD), tr("Devices"), Kind::Normal, Act::Url("ms-settings:bluetooth".into()));
     a.cut_bottom(10.0);
@@ -262,7 +264,7 @@ fn power(ui: &mut Ui, mut a: Rect) {
         } else if b.plugged {
             tr("Plugged in").to_string()
         } else {
-            b.minutes.map_or(tr("On battery").to_string(), |m| format!("{} {}", smooth_core::date::span(m as i64 * 60), tr("left")))
+            b.minutes.map_or(tr("On battery").to_string(), |m| tr("{} left").replace("{}", &smooth_core::date::span(m as i64 * 60)))
         };
         ui.text(&sub, rect(r.x, r.cy() + 2.0, r.w, 18.0), 12.5, 400, c.dim);
     }
