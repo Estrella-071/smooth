@@ -1,5 +1,5 @@
 //! English is the source language. The key is the English text itself.
-use crate::config::Lang;
+use crate::config::{Lang, Plural};
 use crate::date::Date;
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -11,7 +11,7 @@ pub struct Locale {
     pub tag: &'static str,
     pub name: &'static str,
     pub auto: &'static str,
-    pub(crate) forms: u8,
+    pub(crate) plural: Plural,
     pub(crate) text: &'static str,
     pub(crate) offsets: &'static [Offset],
 }
@@ -30,28 +30,24 @@ impl Lang {
     }
 }
 
-pub fn system_language(ui: u16, locale: &str) -> Lang {
-    match ui {
-        0x0404 | 0x0c04 | 0x1404 | 0x7c04 => Lang::ZhTw,
-        0x0804 | 0x1004 | 0x0004 => Lang::ZhCn,
-        _ => match ui & 0x3ff {
-            0x15 => Lang::Pl,
-            0x11 => Lang::Ja,
-            0x12 => Lang::Ko,
-            _ => {
-                let locale = locale.to_ascii_lowercase();
-                let mut parts = locale.split('-');
-                match parts.next().unwrap_or_default() {
-                    "zh" => match parts.next() {
-                        Some("hant" | "tw" | "hk" | "mo") => Lang::ZhTw,
-                        Some("hans" | "cn" | "sg") => Lang::ZhCn,
-                        _ => Lang::En,
-                    },
-                    tag => Lang::from_tag(tag).unwrap_or(Lang::En),
-                }
-            }
-        },
+/// Prefer the Windows display language, even when regional formats differ.
+pub fn system_language(display: &str, region: &str) -> Lang {
+    fn resolve(tag: &str) -> Option<Lang> {
+        if let Some(lang) = Lang::from_tag(tag) {
+            return Some(lang);
+        }
+        let mut parts = tag.split('-');
+        let primary = parts.next()?;
+        if primary.eq_ignore_ascii_case("zh") {
+            return match parts.next()?.to_ascii_lowercase().as_str() {
+                "hant" | "tw" | "hk" | "mo" => Some(Lang::ZhTw),
+                "hans" | "cn" | "sg" => Some(Lang::ZhCn),
+                _ => None,
+            };
+        }
+        Lang::from_tag(primary)
     }
+    resolve(display).or_else(|| resolve(region)).unwrap_or(Lang::En)
 }
 
 #[cfg(not(test))]
@@ -94,14 +90,14 @@ pub fn tr(en: &'static str) -> &'static str {
 
 /// The catalogue gives whole phrases, so the number can go anywhere.
 pub fn plural(n: u64, forms: &str) -> String {
-    let index = match language().locale().forms {
-        3 => match (n, n % 10, n % 100) {
+    let index = match language().locale().plural {
+        Plural::Polish => match (n, n % 10, n % 100) {
             (1, ..) => 0,
             (_, 2..=4, t) if !(12..=14).contains(&t) => 1,
             _ => 2,
         },
-        2 => usize::from(n != 1),
-        _ => 0,
+        Plural::OneOther => usize::from(n != 1),
+        Plural::Invariant => 0,
     };
     forms.split('|').nth(index).unwrap_or(forms).replace("{}", &n.to_string())
 }
@@ -188,14 +184,14 @@ mod tests {
     fn detection() {
         assert_eq!(Lang::Auto.resolve(Lang::Ja), Lang::Ja);
         assert_eq!(Lang::Ko.resolve(Lang::Ja), Lang::Ko);
-        assert_eq!(system_language(0x0404, "zh-CN"), Lang::ZhTw);
-        assert_eq!(system_language(0x0804, "zh-TW"), Lang::ZhCn);
-        assert_eq!(system_language(0x0415, "ja-JP"), Lang::Pl);
-        assert_eq!(system_language(0x0409, "zh-Hant-HK"), Lang::ZhTw);
-        assert_eq!(system_language(0x0409, "zh-Hans-SG"), Lang::ZhCn);
-        assert_eq!(system_language(0x0411, "ko-KR"), Lang::Ja);
-        assert_eq!(system_language(0x0412, "en-US"), Lang::Ko);
-        assert_eq!(system_language(0x0409, "de-DE"), Lang::En);
+        assert_eq!(system_language("zh-TW", "zh-CN"), Lang::ZhTw);
+        assert_eq!(system_language("zh-CN", "zh-TW"), Lang::ZhCn);
+        assert_eq!(system_language("pl-PL", "ja-JP"), Lang::Pl);
+        assert_eq!(system_language("de-DE", "zh-Hant-HK"), Lang::ZhTw);
+        assert_eq!(system_language("", "zh-Hans-SG"), Lang::ZhCn);
+        assert_eq!(system_language("ja-JP", "ko-KR"), Lang::Ja);
+        assert_eq!(system_language("ko-KR", "en-US"), Lang::Ko);
+        assert_eq!(system_language("en-US", "zh-TW"), Lang::En);
     }
 
     #[test]
@@ -221,7 +217,7 @@ mod tests {
         assert_eq!([f(1), f(2)], ["1 window", "2 windows"]);
         assert_eq!(long_date(date), "Thursday, December 24");
         set_language(Lang::Pl);
-        assert_eq!([f(1), f(3), f(5), f(12), f(22)], ["1 okno", "3 okna", "5 okien", "12 okien", "22 okna"]);
+        assert_eq!([f(1), f(3), f(5), f(12), f(21), f(22)], ["1 okno", "3 okna", "5 okien", "12 okien", "21 okien", "22 okna"]);
         assert_eq!(long_date(date), "czwartek, 24 grudnia");
         for (lang, day, title, num, clock) in [
             (Lang::ZhTw, "12月24日 星期四", "2026年12月", "2 個視窗", "下午 1:05"),

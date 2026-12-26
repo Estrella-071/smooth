@@ -34,6 +34,8 @@ pub fn language_end(st: &State, scale: f32) -> f32 {
 fn language_height(st: &State, scale: f32) -> f32 {
     50.0 + (EXTRA * st.language_expansion.max(0.0) * scale).round() / scale
 }
+const ROW_PAD: f32 = 16.0;
+const ROW_RADIUS: f32 = 14.0;
 
 fn page(p: Page) -> (char, &'static str) {
     match p {
@@ -112,9 +114,12 @@ impl List<'_, '_, '_> {
             self.ui.text(s, r.inset(4.0, 0.0), 12.5, 600, self.ui.c.dim);
         }
     }
-    /// The frame of one setting, with a control of width `ctl`; returns the place for it.
+    /// Inline controls use the padded content area. A switch uses the entire card.
     fn row(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
-        let w = (self.a.w - 46.0 - ctl).max(1.0);
+        self.card(title, sub, ctl).map(|r| r.inset(ROW_PAD, 0.0))
+    }
+    fn card(&mut self, title: &str, sub: &str, ctl: f32) -> Option<Rect> {
+        let w = (self.a.w - 2.0 * ROW_PAD - 14.0 - ctl).max(1.0);
         let wrap = !sub.is_empty() && self.ui.p.measure(sub, 12.0, 400) > w;
         let height = if sub.is_empty() {
             50.0
@@ -128,8 +133,8 @@ impl List<'_, '_, '_> {
             return None;
         }
         let c = self.ui.c;
-        self.ui.p.fill(r, 14.0, c.card);
-        let q = r.inset(16.0, 0.0);
+        self.ui.p.fill(r, ROW_RADIUS, c.card);
+        let q = r.inset(ROW_PAD, 0.0);
         if sub.is_empty() {
             self.ui.text(title, rect(q.x, q.y, w, q.h), 13.5, 400, c.text);
         } else {
@@ -141,7 +146,7 @@ impl List<'_, '_, '_> {
                 self.ui.text(sub, detail, 12.0, 400, c.faint);
             }
         }
-        Some(q)
+        Some(r)
     }
     fn language(&mut self) {
         const CLOSED: f32 = 132.0;
@@ -159,19 +164,28 @@ impl List<'_, '_, '_> {
         row.h += pad;
         let ui = &mut self.ui;
         let c = ui.c;
-        ui.p.fill(row, 14.0, c.card);
-        let mut area = row.inset(16.0, 5.0);
+        ui.p.fill(row, ROW_RADIUS, c.card);
+        let mut area = row.inset(ROW_PAD, 5.0);
         let current = st.cfg.general.language;
         let auto = st.look.language.locale().auto;
         let name = |lang: Lang| if lang == Lang::Auto { auto } else { lang.locale().name };
-        let closed = if current == Lang::Auto { CLOSED.max(ui.p.measure(auto, 13.0, 400) + 50.0) } else { CLOSED };
-        let width = closed + (342.0_f32.min(area.w - 92.0) - closed) * t;
+        let title = tr("Language");
+        let title_width = ui.p.measure(title, 13.5, 400) + 4.0;
+        let available = area.w - title_width - 30.0;
+        let closed = CLOSED.max(ui.p.measure(name(current), 13.0, 400) + 50.0).min(available);
+        let mut expanded = 342.0_f32;
+        if t > 0.0 {
+            for lang in &Lang::ALL[1..] {
+                let cell = ui.p.measure(name(*lang), 13.0, 600) + 16.0;
+                expanded = expanded.max((cell + GAP) * COLUMNS as f32 + GAP);
+            }
+        }
+        let width = closed + (expanded.min(available) - closed) * t;
         let button = area.cut_right(width);
         ui.p.fill(button, 12.0, c.well);
         // Keep fractional coordinates for the moving labels inside the button.
         let caption = rect(button.x, button.y + pad, button.w, CELL + GRID_GROWTH * t);
-        let title = tr("Language");
-        let title_box = rect(area.x, caption.cy() - 14.0, ui.p.measure(title, 13.5, 400) + 4.0, 28.0);
+        let title_box = rect(area.x, caption.cy() - 14.0, title_width, 28.0);
         #[cfg(debug_assertions)]
         if let Some(issues) = ui.p.shared().overflow.borrow_mut().as_mut() {
             if title_box.right() + 17.0 > button.x {
@@ -212,7 +226,10 @@ impl List<'_, '_, '_> {
             let accent = if selected { ((t - 0.40) / 0.26).clamp(0.0, 1.0) } else { reveal };
             let on_accent = highlighted && accent >= 0.5;
             let weight = if on_accent { 600 } else { 400 };
-            let w = ui.p.measure(label, 13.0, weight);
+            let natural = ui.p.measure(label, 13.0, weight);
+            let limit = if lang == Lang::Auto { available } else { (available - GAP) / COLUMNS as f32 - GAP };
+            let size = (13.0 * (limit - 10.0) / natural).clamp(11.0, 13.0);
+            let w = if size == 13.0 { natural } else { ui.p.measure(label, size, weight) };
             #[cfg(debug_assertions)]
             if let Some(issues) = ui.p.shared().overflow.borrow_mut().as_mut() {
                 let available = if open { cell.w } else { closed - 40.0 };
@@ -233,7 +250,7 @@ impl List<'_, '_, '_> {
             let (x, y) = (x + dx, y + dy);
             let ink = if on_accent { c.on_accent } else { c.text };
             let ink = if selected { ink } else { ink.alpha(ink.a * reveal) };
-            ui.p.moving_text(label, rect(x, y - 14.0, w + 4.0, 28.0), Ui::style(13.0, weight, ink, Align::Left));
+            ui.p.moving_text(label, rect(x, y - 14.0, w + 4.0, 28.0), Ui::style(size, weight, ink, Align::Left));
         };
         for (i, row) in Lang::ALL[1..].chunks(COLUMNS).enumerate() {
             let height = if i == 0 { CELL } else { height };
@@ -248,14 +265,14 @@ impl List<'_, '_, '_> {
         self.switch(title, sub, on, Act::Set(Rc::new(f)));
     }
     fn switch(&mut self, title: &str, sub: &str, on: bool, act: Act) {
-        if let Some(q) = self.row(title, sub, 44.0) {
-            self.ui.toggle(q, on, title, act);
+        if let Some(r) = self.card(title, sub, 44.0) {
+            self.ui.toggle(r, ROW_PAD, ROW_RADIUS, on, title, act);
         }
     }
     fn pick(&mut self, title: &str, sub: &str, items: &[Pick]) {
         let w = items.iter().map(|i| self.ui.p.measure(i.0, 12.5, 600)).fold(0.0, f32::max) + 26.0;
-        let available = self.a.w - 46.0 - self.ui.p.measure(title, 13.5, 400);
-        let w = (w * items.len() as f32).min(if sub.is_empty() { available.max(0.0) } else { (self.a.w - 32.0) * 0.62 });
+        let available = self.a.w - 2.0 * ROW_PAD - 14.0 - self.ui.p.measure(title, 13.5, 400);
+        let w = (w * items.len() as f32).min(if sub.is_empty() { available.max(0.0) } else { (self.a.w - 2.0 * ROW_PAD) * 0.62 });
         let Some(q) = self.row(title, sub, w) else { return };
         let r = rect(q.right() - w, q.cy() - 17.0, w, 34.0);
         let v: Vec<_> = items.iter().map(|(l, on, f)| (l.to_string(), *on, Act::Set(f.clone()))).collect();
@@ -272,7 +289,7 @@ impl List<'_, '_, '_> {
         }
     }
     fn field(&mut self, title: &str, sub: &str, f: Field, hint: &str) {
-        let w = (self.a.w - 32.0) * 0.36;
+        let w = (self.a.w - 2.0 * ROW_PAD) * 0.36;
         if let Some(q) = self.row(title, sub, w) {
             self.ui.field(rect(q.right() - w, q.cy() - 17.0, w, 34.0), f, hint, None, 13.0);
             if let Some(s) = self.ui.out.spots.last_mut() {
@@ -299,6 +316,7 @@ macro_rules! picks {
 pub fn island_name(i: Island) -> &'static str {
     match i {
         Island::Status => tr("Clock and status"),
+        Island::Tray => tr("Tray icons"),
         Island::Pill => tr("Pill"),
         Island::Apps => tr("Apps"),
         Island::Memory => tr("Memory"),
@@ -355,6 +373,14 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top));
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
+            if cfg.bar.all_screens {
+                l.pick(
+                    tr("Open apps"),
+                    tr("On the bar of each screen"),
+                    picks!(cfg.bar.apps_on, bar.apps_on; tr("All") => AppsOn::Everywhere, tr("All on main") => AppsOn::MainAndOwn, tr("Only its own") => AppsOn::Own),
+                );
+            }
+            l.toggle(tr("Floating panels"), tr("Open panels without moving the icons on the bar"), cfg.bar.floating_panels, |c| c.bar.floating_panels ^= true);
             l.pick(
                 tr("Hide by itself"),
                 tr("Touch the edge of the screen to bring it back"),
@@ -367,11 +393,24 @@ fn rows(l: &mut List, p: Page) {
             }
             l.section(tr("Islands"));
             l.note(tr("Drag islands along the bar to arrange them."));
-            for i in Island::ALL.iter().copied().filter(|i| !i.fixed()) {
+            l.button(tr("Tray icons"), "", tr("Choose"), Act::Open(What::Quick(Quick::Tray)));
+            for i in Island::ALL.iter().copied().filter(|i| !i.fixed() && *i != Island::Tray) {
                 let on = cfg.bar.order.contains(&i);
                 l.switch(island_name(i), "", on, Act::Set(Rc::new(move |c| if on { c.bar.order.retain(|x| *x != i) } else { c.bar.order.push(i) })));
             }
+            if cfg.bar.order.contains(&Island::Disk) {
+                l.pick(tr("On the disk island"), "", picks!(cfg.bar.disk, bar.disk; tr("Free space") => DiskShows::Free, tr("Activity") => DiskShows::Activity));
+            }
             l.section(tr("Apps"));
+            l.toggle(tr("Middle-click to close an app"), tr("Closes all its windows instead of opening a new one"), cfg.bar.middle_click_closes, |c| c.bar.middle_click_closes ^= true);
+            if let Some(q) = l.row(tr("App icon size"), "", 250.0) {
+                let size = cfg.bar.icon_size;
+                let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
+                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
+                let color = l.ui.c.text;
+                l.ui.right(&tr("{} px").replace("{}", &(size as u32).to_string()), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+            }
             l.toggle(tr("Magnify icons"), "", cfg.bar.magnify, |c| c.bar.magnify ^= true);
             l.toggle(tr("Show names while pointing"), "", cfg.bar.labels, |c| c.bar.labels ^= true);
             for id in &cfg.bar.hidden_apps {
@@ -578,23 +617,33 @@ const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "use
 fn accent(l: &mut List) {
     let st = l.ui.st;
     let cur = st.cfg.look.accent.clone();
-    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 290.0) else { return };
+    let Some(q) = l.row(tr("Accent"), tr("Automatic follows the wallpaper"), 321.0) else { return };
     let c = l.ui.c;
-    let choices = ["", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
+    let choices = ["", "windows", "#7aa2f7", "#a78bfa", "#f472b6", "#fb7185", "#fb923c", "#facc15", "#4ade80", "#2dd4bf"];
     let mut x = q.right();
     for hex in choices.iter().rev() {
         let r = rect(x - 28.0, q.cy() - 13.0, 26.0, 26.0);
         x -= 31.0;
-        let col = smooth_core::color::Color::parse(hex).unwrap_or(st.accent);
+        let letter = match *hex {
+            "" => "A",
+            "windows" => "W",
+            _ => "",
+        };
+        let own = st.look.accent.filter(|_| *hex == "windows").map(|c| smooth_core::color::readable(smooth_core::color::rgb(c)));
+        let col = own.or(smooth_core::color::Color::parse(hex)).unwrap_or(st.accent);
         l.ui.p.circle(r.cx(), r.cy(), 10.0, col);
-        if hex.is_empty() {
-            l.ui.center("A", r, 11.0, 600, smooth_core::color::rgb(0x101014));
+        if !letter.is_empty() {
+            l.ui.center(letter, r, 11.0, 600, smooth_core::color::rgb(0x101014));
         }
         if *hex == cur {
             l.ui.p.ring(r.cx(), r.cy(), 12.6, 1.8, 1.0, c.text, c.text);
         }
         let v = hex.to_string();
-        let name = if hex.is_empty() { tr("Automatic") } else { hex };
+        let name = match *hex {
+            "" => tr("Automatic"),
+            "windows" => tr("As in Windows"),
+            _ => hex,
+        };
         l.ui.spot(r, name, 13.0, Act::Set(Rc::new(move |c| c.look.accent = v.clone()))).role = Role::Radio(*hex == cur);
     }
 }

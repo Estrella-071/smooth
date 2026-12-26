@@ -19,10 +19,29 @@ const DAYS: [&[&str]; 7] = [
     &["週日", "周日", "日曜日", "일요일", "星期日", "sunday", "sun", "niedziela", "niedzielę", "niedziele", "nd"],
 ];
 
-fn time(tok: &str) -> Option<i64> {
-    let t = tok.to_lowercase();
-    let prefix = [("上午", false), ("下午", true), ("午前", false), ("午後", true), ("오전", false), ("오후", true)];
-    let period = prefix.iter().find_map(|(label, pm)| t.strip_prefix(label).map(|body| (body, Some(*pm))));
+const PERIODS: [(&str, bool); 6] = [("上午", false), ("下午", true), ("午前", false), ("午後", true), ("오전", false), ("오후", true)];
+
+fn hour(s: &str) -> Option<i64> {
+    if let Ok(h) = s.parse() {
+        return Some(h);
+    }
+    let digit = |c| "零一二三四五六七八九".chars().position(|d| d == c).map(|n| n as i64);
+    let mut chars = s.chars();
+    let h = match chars.next()? {
+        '兩' | '两' => 2,
+        '十' => {
+            10 + match chars.next() {
+                Some(c) => digit(c)?,
+                None => 0,
+            }
+        }
+        c => digit(c)?,
+    };
+    chars.next().is_none().then_some(h)
+}
+
+fn time(t: &str) -> Option<i64> {
+    let period = PERIODS.iter().find_map(|(label, pm)| t.strip_prefix(label).map(|body| (body, Some(*pm))));
     let (body, pm) = if let Some(period) = period {
         period
     } else if let Some(b) = t.strip_suffix("pm") {
@@ -30,13 +49,22 @@ fn time(tok: &str) -> Option<i64> {
     } else if let Some(b) = t.strip_suffix("am") {
         (b, Some(false))
     } else {
-        (t.as_str(), None)
+        (t, None)
     };
-    let (h, m) = match body.split_once([':', '：', '.']) {
-        Some((h, m)) if m.len() == 2 => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
-        Some(_) => return None,
-        None if pm.is_some() => (body.parse().ok()?, 0),
-        None => return None,
+    let (h, m) = if let Some((h, rest)) = body.split_once(['點', '点', '時', '시']) {
+        let m = match rest {
+            "" => 0,
+            "半" | "반" => 30,
+            _ => rest.strip_suffix(['分', '분'])?.parse().ok()?,
+        };
+        (hour(h)?, m)
+    } else {
+        match body.split_once([':', '：', '.']) {
+            Some((h, m)) if m.len() == 2 => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
+            Some(_) => return None,
+            None if pm.is_some() => (body.parse().ok()?, 0),
+            None => return None,
+        }
     };
     let h = match pm {
         Some(p) if (1..=12).contains(&h) => h % 12 + if p { 12 } else { 0 },
@@ -44,6 +72,36 @@ fn time(tok: &str) -> Option<i64> {
         None => h,
     };
     ((0..24).contains(&h) && (0..60).contains(&m)).then_some(h * 60 + m)
+}
+
+fn date(word: &str, today: Date) -> Option<Date> {
+    match word {
+        "今日" | "오늘" | "今天" | "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
+        "明日" | "내일" | "明天" | "tomorrow" | "jutro" => Some(today.add(1)),
+        "明後日" | "모레" | "后天" | "後天" | "pojutrze" => Some(today.add(2)),
+        _ => DAYS.iter().position(|n| n.contains(&word)).map(|wd| {
+            let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
+            today.add(if ahead == 0 { 7 } else { ahead })
+        }),
+    }
+}
+
+// A complete clock separates a date from its title even without spaces.
+// Do not split on a date alone: 明日香 is also a name.
+fn compact_clock(word: &str, today: Date) -> Option<(Date, i64, &str)> {
+    if word.is_ascii() {
+        return None;
+    }
+    let start = word.find(|c: char| c.is_ascii_digit() || "上下午오".contains(c))?;
+    let (prefix, rest) = word.split_at(start);
+    let day = if prefix.is_empty() { today } else { date(prefix, today)? };
+    let body = PERIODS.iter().find_map(|(p, _)| rest.strip_prefix(p)).unwrap_or(rest);
+    let title = body.trim_start_matches(|c: char| c.is_ascii_digit() || "零一二三四五六七八九十兩两:：點点時시半반分분".contains(c));
+    let clock = &rest[..rest.len() - title.len()];
+    if !clock.contains([':', '：', '點', '点', '時', '시']) {
+        return None;
+    }
+    Some((day, time(clock)?, title))
 }
 
 pub fn parse(text: &str, today: Date) -> Option<Entry> {
@@ -58,9 +116,20 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
         i += 1;
         if minutes.is_none() {
             // A period may precede or follow the time: "오후 1:00", "3 pm".
-            let prefix = matches!(low.as_str(), "上午" | "下午" | "午前" | "午後" | "오전" | "오후");
+            if let Some((when, clock, title)) = compact_clock(raw, today) {
+                if day == today {
+                    day = when;
+                }
+                minutes = Some(clock);
+                drop_joiner(&mut words);
+                if !title.is_empty() {
+                    words.push(title);
+                }
+                continue;
+            }
+            let prefix = PERIODS.iter().any(|(p, _)| *p == low);
             if let Some(next) = toks.get(i).filter(|t| prefix || t.eq_ignore_ascii_case("pm") || t.eq_ignore_ascii_case("am")) {
-                if let Some(m) = time(&format!("{low}{next}")) {
+                if let Some(m) = time(&format!("{low}{next}").to_ascii_lowercase()) {
                     minutes = Some(m);
                     i += 1;
                     drop_joiner(&mut words);
@@ -74,15 +143,7 @@ pub fn parse(text: &str, today: Date) -> Option<Entry> {
             }
         }
         if day == today {
-            let hit = match low.as_str() {
-                "今日" | "오늘" | "今天" | "today" | "dzisiaj" | "dziś" | "dzis" => Some(today),
-                "明日" | "내일" | "明天" | "tomorrow" | "jutro" => Some(today.add(1)),
-                "明後日" | "모레" | "后天" | "後天" | "pojutrze" => Some(today.add(2)),
-                _ => DAYS.iter().position(|n| n.contains(&low.as_str())).map(|wd| {
-                    let ahead = (wd as i64 - today.weekday() as i64).rem_euclid(7);
-                    today.add(if ahead == 0 { 7 } else { ahead })
-                }),
-            };
+            let hit = date(&low, today);
             if let Some(d) = hit {
                 day = d;
                 drop_joiner(&mut words);
@@ -139,7 +200,11 @@ pub fn duration(text: &str) -> Option<i64> {
             "s" | "sec" | "秒" | "秒钟" | "초" | "秒鐘" | "secs" | "sek" => 1,
             _ => return None,
         };
-        total = total.checked_add(num.parse::<i64>().ok()?.checked_mul(k)?)?;
+        let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
+        if !(0.0..=DAY_MAX as f64).contains(&secs) {
+            return None;
+        }
+        total = total.checked_add(secs as i64)?;
         num.clear();
         unit.clear();
         Some(())
@@ -149,6 +214,9 @@ pub fn duration(text: &str) -> Option<i64> {
             if !unit.is_empty() {
                 flush(&mut num, &mut unit)?;
             }
+            num.push(c);
+        } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
+            // "1.5h", or "2,5 min" the way it is written in Polish.
             num.push(c);
         } else if c.is_alphabetic() {
             unit.push(c);
@@ -181,11 +249,39 @@ mod tests {
         assert_eq!(p("  "), None);
     }
     #[test]
+    fn compact_dates_and_clocks() {
+        let today = Date::new(2026, 12, 24);
+        for (text, title) in [("明天下午三點開會", "開會"), ("明天下午3点开会", "开会"), ("明日午後3時会議", "会議"), ("내일오후3시회의", "회의"), ("明天15:00開會", "開會")]
+        {
+            assert_eq!(parse(text, today), Some(Entry { title: title.into(), day: today.add(1), minutes: Some(900) }));
+        }
+        assert_eq!(parse("下午兩點半喝茶", today).unwrap().minutes, Some(870));
+        for text in ["明日香", "專案2026", "明天25:00會議", "下午3D電影", "專案3:15版本"] {
+            assert_eq!(parse(text, today).unwrap().title, text);
+        }
+    }
+    #[test]
     fn durations() {
         for text in ["1小時30分鐘5秒", "1小时30分钟5秒", "1時間30分5秒", "1시간 30분 5초"] {
             assert_eq!(duration(text), Some(5405), "{text}");
         }
-        for (s, v) in [("25", 1500), ("10m", 600), ("1h 30m", 5400), ("1h30", 0), ("90s", 90), ("1:30", 90), ("5 min", 300), ("0", 0), ("abc", 0), ("99999999999999999999h", 0)] {
+        for (s, v) in [
+            ("25", 1500),
+            ("10m", 600),
+            ("1h 30m", 5400),
+            ("1h30", 0),
+            ("90s", 90),
+            ("1:30", 90),
+            ("5 min", 300),
+            ("0", 0),
+            ("abc", 0),
+            ("99999999999999999999h", 0),
+            ("1.5h", 5400),
+            ("2,5 min", 150),
+            ("0.5 h 10m", 2400),
+            ("1..5h", 0),
+            ("1.5", 0),
+        ] {
             assert_eq!(duration(s).unwrap_or(0), v, "{s}");
         }
     }

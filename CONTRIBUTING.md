@@ -50,8 +50,10 @@ Review computed text manually. The second command renders the sample screens in 
 and light mode and flags visible text that exceeds its box. Inspect the PNGs for clipping and overlap.
 
 For a new language, add one row to [locales.rs](crates/core/locales.rs) and use the pending file to
-start its catalogue. The tag must match the kebab-case spelling of the enum variant. Check Windows detection,
-dates, plurals and search aliases. Add a plural rule if the language needs different behaviour.
+start its catalogue. Use a short native name and the kebab-case tag of the enum variant. Auto tries
+the Windows display tag, then its primary language, then regional formats, then English.
+Choose a rule by how numbers behave, not just by the number of forms. For a new rule, add its count
+in `catalogue.rs` and selection in `src/i18n.rs`. Check dates, search aliases and the rendered picker.
 
 ## Making a release
 

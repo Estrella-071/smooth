@@ -3,11 +3,21 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 macro_rules! languages {
-    ($($lang:ident => ($tag:literal, $name:literal, $forms:literal)),+ $(,)?) => {
-        pub const CATALOGUES: &[(&str, usize)] = &[$(($tag, $forms)),+];
+    ($($lang:ident => ($tag:literal, $name:literal, $rule:ident)),+ $(,)?) => {
+        pub const CATALOGUES: &[(&str, usize)] = &[$(($tag, Plural::$rule.forms())),+];
     };
 }
 include!("locales.rs");
+
+impl Plural {
+    const fn forms(self) -> usize {
+        match self {
+            Self::Invariant => 1,
+            Self::OneOther => 2,
+            Self::Polish => 3,
+        }
+    }
+}
 
 fn tokens(mut s: &str) -> Option<Vec<&str>> {
     let mut names = Vec::new();
@@ -24,7 +34,7 @@ fn tokens(mut s: &str) -> Option<Vec<&str>> {
 }
 
 fn valid(key: &str, value: &str, forms: usize) -> bool {
-    if !matches!(forms, 1..=3) || key.matches('|').count() > 1 {
+    if forms == 0 || key.split('|').count() > Plural::OneOther.forms() {
         return false;
     }
     let count = if key.contains('|') { forms } else { 1 };
